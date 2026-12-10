@@ -71,6 +71,26 @@ static double target_speed_for_track(const Track *track, const Car *car,
     return target;
 }
 
+static double steering_for_drift(const Car *car, const Segment *segment)
+{
+    /* Match update_car's drift model using the current speed. */
+    const double steering_speed = 5.0;
+    const double full_steering_at = 18.0;
+    const double grip_limit = 5.0;
+    const double drift_factor = 0.22;
+    const double max_drift_share = 0.65;
+
+    double steer_rate = steering_speed * fmin(1.0, car->speed / full_steering_at);
+    if (steer_rate <= 0.0) {
+        return 0.0;
+    }
+
+    double curve_accel = car->speed * car->speed * curvature(segment);
+    double excess = fmax(0.0, fabs(curve_accel) - grip_limit);
+    double drift = fmin(excess * drift_factor, steer_rate * max_drift_share);
+    return copysign(drift / steer_rate, curve_accel);
+}
+
 /* Signed distance along the shortest arc. Positive means ahead. */
 static double traffic_offset(double distance, double lap_length)
 {
@@ -171,8 +191,7 @@ Control bot_control(const Car cars[], int index, const Track *track)
                               fmax(0.0, segment->width), profile, &speed_target);
 
     /* Counter outward drift by steering into the turn. */
-    double curve_correction = 0.04 * car->speed * car->speed * curvature(segment);
-    curve_correction = fmin(0.6, fmax(-0.6, curve_correction));
+    double curve_correction = steering_for_drift(car, segment);
     double steer = 0.55 * (lane - car->lateral) + curve_correction;
     control.steer = fmin(1.0, fmax(-1.0, steer));
 

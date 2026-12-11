@@ -267,21 +267,20 @@ static void draw_track(const Track *track, const Car cars[])
 
     attroff(COLOR_PAIR(5));
 
-    double start_x, start_y;
-
-    track_position(track, 0, 0, &start_x, &start_y);
-
-    int start_col =
-        2 + (int)((start_x - min_x) * scale * 2);
-
-    int start_row =
-        9 + (int)((start_y - min_y) * scale);
+    /* At distance zero, the track points along +X. */
+    const RoadSlice *start = &slices[0];
+    int start_col = 2 + (int)((start->left_x - min_x) * scale * 2);
+    int first_row = 9 + (int)((start->left_y - min_y) * scale);
+    int last_row = 9 + (int)((start->right_y - min_y) * scale);
 
     attron(COLOR_PAIR(4) | A_BOLD);
 
-    if (start_row >= 9 && start_row < LINES - 2 &&
-        start_col >= 0 && start_col < width)
-        mvaddch(start_row, start_col, 'S');
+    if (start_col >= 0 && start_col < width) {
+        for (int row = first_row; row <= last_row; row++) {
+            if (row >= 9 && row < LINES - 2)
+                mvaddch(row, start_col, 'S');
+        }
+    }
 
     attroff(COLOR_PAIR(4) | A_BOLD);
 

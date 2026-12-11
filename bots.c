@@ -1,4 +1,4 @@
-#include "race.h"
+#include "bots.h"
 
 #include <math.h>
 
@@ -140,10 +140,9 @@ static double choose_lane(const Car cars[], int index, double lap_length,
     return best_lane;
 }
 
-Control bot_control(const Car cars[], int index, const Track *track)
+static Control drive_bot(const Car cars[], int index, const Track *track,
+                         const BotProfile *profile)
 {
-    static const BotProfile viper = {60.0, 130.0, 1.65};
-    static const BotProfile ghost = {57.0, 108.0, 1.85};
     Control control = {0};
 
     if (index <= 0 || index >= CAR_COUNT || cars[index].finished
@@ -153,7 +152,6 @@ Control bot_control(const Car cars[], int index, const Track *track)
     }
 
     const Car *car = &cars[index];
-    const BotProfile *profile = index == 1 ? &viper : &ghost;
     int current = track_segment(track, car->distance);
     if (current < 0 || current >= track->count) {
         return control;
@@ -177,6 +175,27 @@ Control bot_control(const Car cars[], int index, const Track *track)
         control.throttle = 1;
     }
     return control;
+}
+
+Control bot_control(const Car cars[], int index, const Track *track)
+{
+    static const BotProfile viper = {60.0, 130.0, 1.65};
+    static const BotProfile ghost = {57.0, 108.0, 1.85};
+    return drive_bot(cars, index, track, index == 1 ? &viper : &ghost);
+}
+
+Control bot_control_for_finish(const Car cars[], int index, const Track *track,
+                               double seconds_remaining)
+{
+    if (index <= 0 || index >= CAR_COUNT) {
+        return (Control){0};
+    }
+
+    /* Recalculate the pace from the distance left so a bot can recover lost time. */
+    double distance_remaining = TOTAL_LAPS * track->total_length - cars[index].distance;
+    double pace = distance_remaining / fmax(DT, seconds_remaining);
+    BotProfile profile = {fmin(MAX_SPEED, fmax(8.0, pace)), 142.0, 1.75};
+    return drive_bot(cars, index, track, &profile);
 }
 
 static int ranks_before(const Car cars[], int left, int right)

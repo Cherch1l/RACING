@@ -17,6 +17,8 @@ $(TARGET): $(OBJECTS)
 %.o: %.c race.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
+main.o bots.o: bots.h
+
 run: $(TARGET)
 	./$(TARGET)
 

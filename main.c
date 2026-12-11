@@ -1,6 +1,9 @@
 #include "race.h"
+#include "bots.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <ncurses.h>
 
 static void race(void)
@@ -27,6 +30,11 @@ static void race(void)
     cars[1].lateral = -2.0;
     cars[2].lateral = 2.0;
 
+    double bot_finish_targets[CAR_COUNT] = {0};
+    for (int i = 1; i < CAR_COUNT; i++) {
+        bot_finish_targets[i] = 25.0 + 9.95 * ((double)rand() / RAND_MAX);
+    }
+
     double time = 0.0;
     int quit = 0;
 
@@ -40,8 +48,10 @@ static void race(void)
         if (quit)
             break;
 
-        for (int i = 1; i < CAR_COUNT; i++)
-            controls[i] = bot_control(cars, i, &track);
+        for (int i = 1; i < CAR_COUNT; i++) {
+            controls[i] = bot_control_for_finish(cars, i, &track,
+                                                 bot_finish_targets[i] - time);
+        }
 
         time += DT;
 
@@ -77,6 +87,7 @@ static void race(void)
 
 int main(void)
 {
+    srand((unsigned)time(NULL));
     ui_init();
 
     int running = 1;

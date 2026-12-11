@@ -147,8 +147,8 @@ static double choose_lane(const Car cars[], int index, double lap_length,
 
 Control bot_control(const Car cars[], int index, const Track *track)
 {
-    static const BotProfile viper = {52.0, 8.0, 1.65};
-    static const BotProfile ghost = {42.0, 5.5, 2.10};
+    static const BotProfile viper = {60.0, 10.0, 1.65};
+    static const BotProfile ghost = {50.0, 7.5, 2.10};
     Control control = {0};
 
     if (index <= 0 || index >= CAR_COUNT || cars[index].finished

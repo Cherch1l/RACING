@@ -188,51 +188,81 @@ static void draw_speedometer(double speed)
     attroff(COLOR_PAIR(2) | A_BOLD);
 }
 
-static void draw_track(const Track *track,
-                       const Car cars[])
+typedef struct {
+    double left_x;
+    double left_y;
+    double right_x;
+    double right_y;
+} RoadSlice;
+
+static RoadSlice road_slice(const Track *track, double distance)
+{
+    RoadSlice road;
+    int segment = track_segment(track, distance);
+    double half_width = track->segments[segment].width / 2.0;
+
+    track_position(track, distance, -half_width, &road.left_x, &road.left_y);
+    track_position(track, distance, half_width, &road.right_x, &road.right_y);
+    return road;
+}
+
+static void draw_track(const Track *track, const Car cars[])
 {
     int height = LINES - 12;
     int width = COLS - 35;
 
-    if (height < 5 || width < 10)
+    if (height < 5 || width < 10 || track_segment(track, 0.0) < 0)
         return;
 
-    double min_x = 1e9;
-    double max_x = -1e9;
-    double min_y = 1e9;
-    double max_y = -1e9;
+    enum { SAMPLES = 1000 };
+    RoadSlice slices[SAMPLES];
+    double min_x = INFINITY;
+    double max_x = -INFINITY;
+    double min_y = INFINITY;
+    double max_y = -INFINITY;
 
-    for (int i = 0; i <= 200; i++) {
-        double distance = track->total_length * i / 200.0;
-        double x, y;
+    for (int i = 0; i < SAMPLES; i++) {
+        double distance = track->total_length * ((double)i / SAMPLES);
+        slices[i] = road_slice(track, distance);
+        const RoadSlice *road = &slices[i];
 
-        track_position(track, distance, 0, &x, &y);
-
-        if (x < min_x) min_x = x;
-        if (x > max_x) max_x = x;
-        if (y < min_y) min_y = y;
-        if (y > max_y) max_y = y;
+        min_x = fmin(min_x, fmin(road->left_x, road->right_x));
+        max_x = fmax(max_x, fmax(road->left_x, road->right_x));
+        min_y = fmin(min_y, fmin(road->left_y, road->right_y));
+        max_y = fmax(max_y, fmax(road->left_y, road->right_y));
     }
+
+    /* Leave room around the asphalt for cars on the shoulder. */
+    const double margin = 4.0;
+    min_x -= margin;
+    max_x += margin;
+    min_y -= margin;
+    max_y += margin;
 
     double sx = (width - 3) / fmax(max_x - min_x, 1);
     double sy = (height - 3) / fmax(max_y - min_y, 1);
-
     double scale = fmin(sx / 2, sy);
 
     attron(COLOR_PAIR(5));
 
-    for (int i = 0; i < 1000; i++) {
-        double distance = track->total_length * i / 1000.0;
-        double x, y;
+    for (int i = 0; i < SAMPLES; i++) {
+        const RoadSlice *road = &slices[i];
+        double dx = road->right_x - road->left_x;
+        double dy = road->right_y - road->left_y;
+        int steps = (int)ceil(hypot(dx * 2.0, dy) * scale * 2.0);
+        if (steps < 1)
+            steps = 1;
 
-        track_position(track, distance, 0, &x, &y);
+        for (int j = 0; j <= steps; j++) {
+            double fraction = (double)j / steps;
+            double x = road->left_x + dx * fraction;
+            double y = road->left_y + dy * fraction;
+            int col = 2 + (int)((x - min_x) * scale * 2);
+            int row = 9 + (int)((y - min_y) * scale);
 
-        int col = 2 + (int)((x - min_x) * scale * 2);
-        int row = 9 + (int)((y - min_y) * scale);
-
-        if (row >= 9 && row < LINES - 2 &&
-            col >= 0 && col < width)
-            mvaddch(row, col, '.');
+            if (row >= 9 && row < LINES - 2 && col >= 0 && col < width)
+                mvaddch(row, col, '.');
+        }
     }
 
     attroff(COLOR_PAIR(5));
@@ -340,7 +370,8 @@ void ui_draw(const Track *track, const Car cars[],
             track->segments[segment].width / 2.0) {
 
             attron(COLOR_PAIR(3) | A_BOLD);
-            mvprintw(8, 2, "OFF TRACK!");
+            mvprintw(8, 2, "OFF TRACK! Steer %s",
+                     cars[0].lateral > 0.0 ? "left (A)" : "right (D)");
             attroff(COLOR_PAIR(3) | A_BOLD);
         }
     }

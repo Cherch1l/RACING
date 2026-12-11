@@ -10,6 +10,7 @@ static const double rolling_deceleration = 0.35;   /* м/с² */
 static const double air_drag = 0.0015;              /* 1/м */
 static const double shoulder_deceleration = 4.5;    /* м/с² */
 static const double shoulder_limit = 3.0;           /* м от края дороги */
+static const double shoulder_steering_speed = 2.0;  /* м/с при возврате на дорогу */
 static const double steering_speed = 5.0;           /* м/с поперёк трассы */
 static const double full_steering_at = 18.0;         /* м/с вдоль трассы */
 static const double grip_limit = 5.0;                /* м/с² */
@@ -65,7 +66,8 @@ void update_car(Car *car, const Track *track,
     } else if (control.throttle) {
         acceleration += engine_acceleration;
     }
-    if (fabs(car->lateral) > half_width) {
+    int off_track = fabs(car->lateral) > half_width;
+    if (off_track) {
         acceleration -= shoulder_deceleration;
     }
     speed = clamp(speed + acceleration * dt, 0.0, MAX_SPEED);
@@ -77,6 +79,10 @@ void update_car(Car *car, const Track *track,
     double drift = copysign(fmin(excess * drift_factor, steer_rate * max_drift_share),
                             curve_acceleration);
     /* Снос направлен наружу дуги, то есть против знака кривизны. */
+    /* На обочине можно повернуть к дороге даже после остановки. */
+    if (off_track && steer * car->lateral < 0.0) {
+        steer_rate = fmax(steer_rate, shoulder_steering_speed);
+    }
     double lateral_rate = steer * steer_rate - drift;
 
     double travel = speed * dt;

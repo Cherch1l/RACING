@@ -7,7 +7,7 @@ static const double DEG_TO_RAD = 0.017453292519943295;
 static const double STOPPED_GAP_SPEED = 1.0;
 static const double LANE_CLEARANCE = 1.8;
 static const double FOLLOW_GAP = 8.0;
-static const double PASS_FRONT_GAP = 20.0;
+static const double SIDE_BY_SIDE_GAP = 6.0;
 
 typedef struct {
     double cruise_speed;
@@ -83,19 +83,12 @@ static double traffic_offset(double distance, double lap_length)
     return offset;
 }
 
-static double choose_lane(const Car cars[], int index, double lap_length,
-                          double width, const BotProfile *profile, double *target_speed)
+static double lane_speed(const Car cars[], int index, double lap_length,
+                         double lane, const BotProfile *profile, double target_speed)
 {
     const Car *car = &cars[index];
-    double side = index == 1 ? -1.0 : 1.0;
-    double usable = fmax(0.0, width / 2.0 - 0.45);
-    double home = side * fmin(0.22 * width, usable);
-    double passing_lane = -side * fmin(0.30 * width, usable);
-    int already_passing = fabs(car->lateral - passing_lane) < fabs(car->lateral - home);
-    int passing_lane_free = fabs(passing_lane - home) >= LANE_CLEARANCE;
-    int wants_to_pass = 0;
-    double home_speed = *target_speed;
-    double passing_speed = *target_speed;
+    double lane_min = fmin(car->lateral, lane);
+    double lane_max = fmax(car->lateral, lane);
 
     for (int i = 0; i < CAR_COUNT; ++i) {
         const Car *other = &cars[i];
@@ -104,51 +97,53 @@ static double choose_lane(const Car cars[], int index, double lap_length,
         }
 
         double offset = traffic_offset(other->distance - car->distance, lap_length);
-        double closing = car->speed - other->speed;
-        double pass_range = FOLLOW_GAP + fmax(4.0, closing * profile->pass_time);
-        double rear_clearance = FOLLOW_GAP + 1.6 * fmax(0.0, -closing);
-        double closing_allowed = fmax(0.0, (offset - FOLLOW_GAP) / 1.6);
-        double following_speed = other->speed + closing_allowed;
-
-        if (fabs(other->lateral - passing_lane) < LANE_CLEARANCE) {
-            double front_clearance = fmax(PASS_FRONT_GAP, pass_range);
-            if (offset >= -rear_clearance && offset <= front_clearance) {
-                passing_lane_free = 0;
-                if (offset >= 0.0) {
-                    passing_speed = fmin(passing_speed, following_speed);
-                }
-            }
+        if (fabs(lane - car->lateral) > LANE_CLEARANCE
+            && fabs(offset) < SIDE_BY_SIDE_GAP
+            && other->lateral > lane_min - LANE_CLEARANCE
+            && other->lateral < lane_max + LANE_CLEARANCE) {
+            return -1.0; /* Wait until there is room to move across. */
         }
 
-        if (fabs(other->lateral - home) >= LANE_CLEARANCE) {
-            continue;
-        }
-
-        if (offset >= 0.0 && offset <= pass_range) {
-            home_speed = fmin(home_speed, following_speed);
-
-            if (*target_speed > other->speed + 0.75 || already_passing) {
-                wants_to_pass = 1;
-            }
-        } else if (offset < 0.0 && offset >= -rear_clearance && already_passing) {
-            /* Hold the passing lane until there is room to return. */
-            wants_to_pass = 1;
+        if (offset >= 0.0 && fabs(other->lateral - lane) < LANE_CLEARANCE) {
+            double gap = fmax(0.0, offset - FOLLOW_GAP);
+            double following_speed = other->speed + gap / profile->pass_time;
+            target_speed = fmin(target_speed, following_speed);
         }
     }
+    return target_speed;
+}
 
-    if (wants_to_pass && (passing_lane_free || already_passing)) {
-        /* If both lanes are occupied during a pass, slow in the current lane. */
-        *target_speed = passing_speed;
-        return passing_lane;
+static double choose_lane(const Car cars[], int index, double lap_length,
+                          const Segment *segment, const BotProfile *profile,
+                          double *target_speed)
+{
+    double width = fmax(0.0, segment->width);
+    double outer = fmin(width / 3.0, fmax(0.0, width / 2.0 - 0.45));
+    double inner = outer * 0.20;
+    double side = index == 1 ? -1.0 : 1.0;
+    /* Stagger the preferred lines so the bots can race side by side. */
+    int use_outer = (index == 1) == (segment->turn == 0.0);
+    double current_lane = cars[index].lateral;
+    double lanes[] = {side * (use_outer ? outer : inner), side * outer,
+                      -side * outer, current_lane};
+    double best_lane = current_lane;
+    double best_speed = -1.0;
+    for (unsigned i = 0; i < sizeof lanes / sizeof lanes[0]; i++) {
+        double speed = lane_speed(cars, index, lap_length, lanes[i],
+                                  profile, *target_speed);
+        if (speed >= 0.0 && (best_speed < 0.0 || speed > best_speed + 0.75)) {
+            best_speed = speed;
+            best_lane = lanes[i];
+        }
     }
-    *target_speed = home_speed;
-    return home;
+    *target_speed = best_speed;
+    return best_lane;
 }
 
 Control bot_control(const Car cars[], int index, const Track *track)
 {
-    static const BotProfile viper = {60.0, 10.0, 1.65};
-    static const BotProfile ghost = {50.0, 7.5, 2.10};
+    static const BotProfile viper = {60.0, 130.0, 1.65};
+    static const BotProfile ghost = {57.0, 108.0, 1.85};
     Control control = {0};
 
     if (index <= 0 || index >= CAR_COUNT || cars[index].finished
@@ -168,11 +163,11 @@ Control bot_control(const Car cars[], int index, const Track *track)
     int brake_for_turn = 0;
     double speed_target = target_speed_for_track(track, car, current, profile, &brake_for_turn);
     double lane = choose_lane(cars, index, track->total_length,
-                              fmax(0.0, segment->width), profile, &speed_target);
+                              segment, profile, &speed_target);
 
     /* Counter outward drift by steering into the turn. */
     double curve_correction = 0.04 * car->speed * car->speed * curvature(segment);
-    curve_correction = fmin(0.6, fmax(-0.6, curve_correction));
+    curve_correction = fmin(0.65, fmax(-0.65, curve_correction));
     double steer = 0.55 * (lane - car->lateral) + curve_correction;
     control.steer = fmin(1.0, fmax(-1.0, steer));
 
